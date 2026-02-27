@@ -1,0 +1,1392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>🍳 Catering Manager</title>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet"/>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    body{background:#faf5ef;font-family:'Libre Baskerville',serif}
+    ::-webkit-scrollbar{width:6px}
+    ::-webkit-scrollbar-track{background:#f5ebe0}
+    ::-webkit-scrollbar-thumb{background:#c9a87a;border-radius:3px}
+    input,select,textarea{font-family:'Libre Baskerville',serif}
+    button{font-family:'Libre Baskerville',serif}
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback, useRef, useMemo } = React;
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+const RECIPE_CATS = ["Breakfast","Brunch","Lunch","Dinner","Appetizer","Soup","Salad","Dessert","Snack","Beverage","Side Dish","Baked Goods"];
+const DIFFICULTIES = ["Easy","Medium","Hard","Expert"];
+const REHEAT_OPTS = ["Microwave","Oven","Air Fryer"];
+const STATUS_OPTS = ["Plan to Make","Made"];
+const PALETTE = ["#c94040","#c97840","#c9b840","#78c940","#40c978","#40c9b8","#4078c9","#7840c9","#c940b8","#c94078"];
+const UNITS = ["g","kg","oz","lb","ml","l","tsp","tbsp","cup","fl oz","piece","slice","clove","bunch","pinch","to taste",""];
+const VENDOR_CATS = ["Produce","Meat & Seafood","Dairy","Dry Goods","Beverages","Bakery","Packaging","Equipment & Rentals","Cleaning","Other"];
+const EQUIP_CATS = ["Kitchen Equipment","Serving Ware","Transport","Tables & Linens","Decor","Electronics","Safety","Misc"];
+const INV_STATUS = ["Draft","Sent","Paid","Overdue"];
+const INV_STATUS_COLOR = {Draft:"#9E9E9E",Sent:"#2196F3",Paid:"#4CAF50",Overdue:"#E91E63"};
+
+const EMPTY_RECIPE = {
+  id:null,name:"",description:"",category:"Dinner",status:"Plan to Make",
+  difficulty:"Medium",prepTime:"",cookTime:"",totalTime:"",flavorRating:0,
+  presentationRating:0,ingredientCost:"",sellPrice:"",portions:"",
+  freezerFriendly:false,reheating:[],onMenu:false,notes:"",dateMade:"",
+  imageColor:"#c94040",photo:null,ingredients:[],instructions:[]
+};
+const EMPTY_VENDOR = {id:null,name:"",category:"Produce",contactName:"",phone:"",email:"",website:"",address:"",paymentTerms:"",notes:"",rating:0,favorite:false};
+const EMPTY_GIG = {id:null,gigName:"",clientName:"",date:"",location:"",notes:"",status:"Upcoming",equipment:[]};
+const EMPTY_INV = {id:null,invoiceNum:"",clientName:"",clientEmail:"",clientPhone:"",clientAddress:"",date:"",dueDate:"",items:[],taxRate:"0",notes:"",paymentTerms:"",status:"Draft"};
+
+// ── LocalStorage ──────────────────────────────────────────────────────────────
+const ls = {
+  get:(k)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):null}catch{return null}},
+  set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}},
+  remove:(k)=>{try{localStorage.removeItem(k)}catch{}}
+};
+
+// ── Shared UI ─────────────────────────────────────────────────────────────────
+function Badge({color,children}){
+  return <span style={{background:color,color:"#fff",borderRadius:4,padding:"2px 8px",fontSize:11,letterSpacing:0.5,fontWeight:600,whiteSpace:"nowrap"}}>{children}</span>;
+}
+function StarRating({value,onChange,label}){
+  const [hover,setHover]=useState(0);
+  return (
+    <div style={{marginBottom:10}}>
+      {label&&<div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>{label}</div>}
+      <div style={{display:"flex",gap:4}}>
+        {[1,2,3,4,5].map(s=>(
+          <span key={s} onClick={()=>onChange&&onChange(s===value?0:s)}
+            onMouseEnter={()=>onChange&&setHover(s)} onMouseLeave={()=>onChange&&setHover(0)}
+            style={{fontSize:22,cursor:onChange?"pointer":"default",color:s<=(hover||value)?"#c94040":"#ddd",transition:"color .15s",lineHeight:1}}>★</span>
+        ))}
+        {value>0&&<span style={{fontSize:12,color:"#7a5c3a",alignSelf:"center",marginLeft:4}}>{value}/5</span>}
+      </div>
+    </div>
+  );
+}
+function Chip({active,onClick,children}){
+  return <span onClick={onClick} style={{padding:"4px 12px",borderRadius:20,fontSize:12,cursor:"pointer",border:active?"2px solid #c94040":"2px solid #ddd",background:active?"#fff5f5":"#fafafa",color:active?"#c94040":"#888",fontWeight:active?700:400,transition:"all .15s",userSelect:"none",whiteSpace:"nowrap"}}>{children}</span>;
+}
+function FInput({label,value,onChange,type="text",placeholder,min,step,disabled,style={}}){
+  return (
+    <div style={{marginBottom:14,...style}}>
+      {label&&<div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>{label}</div>}
+      <input type={type} value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder} min={min} step={step} disabled={disabled}
+        style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:disabled?"#f5f0ea":"#fffdf9",color:"#3a2a1a",outline:"none",opacity:disabled?0.7:1}}/>
+    </div>
+  );
+}
+function FSelect({label,value,onChange,options}){
+  return (
+    <div style={{marginBottom:14}}>
+      {label&&<div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>{label}</div>}
+      <select value={value} onChange={e=>onChange(e.target.value)}
+        style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",cursor:"pointer"}}>
+        {options.map(o=>typeof o==="string"?<option key={o} value={o}>{o}</option>:<option key={o.v} value={o.v}>{o.l}</option>)}
+      </select>
+    </div>
+  );
+}
+function Toggle({label,value,onChange,description}){
+  return (
+    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+      <div onClick={()=>onChange(!value)} style={{width:44,height:24,borderRadius:12,background:value?"#c94040":"#ddd",position:"relative",cursor:"pointer",transition:"background .2s",flexShrink:0}}>
+        <div style={{position:"absolute",top:2,left:value?22:2,width:20,height:20,borderRadius:"50%",background:"#fff",transition:"left .2s",boxShadow:"0 1px 3px rgba(0,0,0,.2)"}}/>
+      </div>
+      <div>
+        <div style={{fontSize:13,color:"#3a2a1a",fontWeight:600}}>{label}</div>
+        {description&&<div style={{fontSize:11,color:"#888"}}>{description}</div>}
+      </div>
+    </div>
+  );
+}
+function CheckboxGroup({label,options,selected,onChange}){
+  const toggle=opt=>onChange(selected.includes(opt)?selected.filter(x=>x!==opt):[...selected,opt]);
+  return (
+    <div style={{marginBottom:14}}>
+      {label&&<div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:6}}>{label}</div>}
+      <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+        {options.map(opt=>(
+          <label key={opt} style={{display:"flex",alignItems:"center",gap:5,cursor:"pointer",fontSize:13,color:"#3a2a1a"}}>
+            <input type="checkbox" checked={selected.includes(opt)} onChange={()=>toggle(opt)} style={{accentColor:"#c94040"}}/>
+            {opt}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+function SectionBox({title,children,style={}}){
+  return (
+    <div style={{background:"#fdf6ef",border:"1px solid #f0e0d0",borderRadius:10,padding:"14px 16px",marginBottom:16,...style}}>
+      <div style={{fontFamily:"'Playfair Display',serif",fontSize:14,color:"#3a2a1a",fontWeight:700,marginBottom:12}}>{title}</div>
+      {children}
+    </div>
+  );
+}
+function Overlay({onClose,children,maxWidth=700}){
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(30,15,5,.55)",zIndex:1000,display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"20px 16px",overflowY:"auto"}}
+      onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+      <div style={{background:"#fffdf9",borderRadius:16,width:"100%",maxWidth,boxShadow:"0 24px 80px rgba(100,40,0,.25)",border:"1.5px solid #e8d5c0",position:"relative"}}>
+        {children}
+      </div>
+    </div>
+  );
+}
+function ModalHeader({title,subtitle,onClose}){
+  return (
+    <div style={{padding:"20px 24px 16px",borderBottom:"1.5px solid #f0e0d0",display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+      <div>
+        <div style={{fontFamily:"'Playfair Display',serif",fontSize:22,color:"#3a2a1a",fontWeight:700}}>{title}</div>
+        {subtitle&&<div style={{fontSize:12,color:"#aa8866"}}>{subtitle}</div>}
+      </div>
+      <button onClick={onClose} style={{background:"none",border:"none",fontSize:22,color:"#888",cursor:"pointer",padding:4,lineHeight:1}}>✕</button>
+    </div>
+  );
+}
+function BtnPrimary({onClick,children,disabled,style={}}){
+  return <button onClick={onClick} disabled={disabled} style={{padding:"10px 22px",border:"none",borderRadius:8,background:disabled?"#ccc":"#c94040",color:"#fff",cursor:disabled?"not-allowed":"pointer",fontFamily:"'Playfair Display',serif",fontSize:14,fontWeight:700,...style}}>{children}</button>;
+}
+function BtnSecondary({onClick,children,style={}}){
+  return <button onClick={onClick} style={{padding:"10px 20px",border:"1.5px solid #ddd",borderRadius:8,background:"#fff",color:"#888",cursor:"pointer",fontSize:13,...style}}>{children}</button>;
+}
+function EmptyState({icon,title,sub,action,onAction}){
+  return (
+    <div style={{textAlign:"center",padding:80}}>
+      <div style={{fontSize:60,marginBottom:16}}>{icon}</div>
+      <div style={{fontFamily:"'Playfair Display',serif",fontSize:22,color:"#3a2a1a",fontWeight:700}}>{title}</div>
+      <div style={{color:"#888",marginTop:8,fontSize:14}}>{sub}</div>
+      {action&&<button onClick={onAction} style={{marginTop:20,background:"#c94040",border:"none",borderRadius:10,padding:"12px 28px",color:"#fff",cursor:"pointer",fontFamily:"'Playfair Display',serif",fontSize:15,fontWeight:700}}>+ {action}</button>}
+    </div>
+  );
+}
+
+// ── Image Upload ──────────────────────────────────────────────────────────────
+function ImageUpload({value,onChange}){
+  const [drag,setDrag]=useState(false);
+  const ref=useRef();
+  const process=file=>{
+    if(!file||!file.type.startsWith("image/"))return;
+    const reader=new FileReader();
+    reader.onload=e=>{
+      const img=new Image();
+      img.onload=()=>{
+        const c=document.createElement("canvas"),MAX=800;
+        let w=img.width,h=img.height;
+        if(w>MAX||h>MAX){if(w>h){h=Math.round(h*MAX/w);w=MAX;}else{w=Math.round(w*MAX/h);h=MAX;}}
+        c.width=w;c.height=h;c.getContext("2d").drawImage(img,0,0,w,h);
+        onChange(c.toDataURL("image/jpeg",.82));
+      };img.src=e.target.result;
+    };reader.readAsDataURL(file);
+  };
+  return (
+    <div style={{marginBottom:16}}>
+      <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:6}}>Recipe Photo</div>
+      {value?(
+        <div style={{position:"relative",borderRadius:10,overflow:"hidden",border:"1.5px solid #e0d0c0"}}>
+          <img src={value} alt="" style={{width:"100%",maxHeight:200,objectFit:"cover",display:"block"}}/>
+          <div style={{position:"absolute",top:8,right:8,display:"flex",gap:6}}>
+            <button onClick={()=>ref.current.click()} style={{background:"rgba(0,0,0,.55)",border:"none",borderRadius:6,color:"#fff",padding:"5px 10px",cursor:"pointer",fontSize:12}}>Change</button>
+            <button onClick={()=>onChange(null)} style={{background:"rgba(180,30,30,.8)",border:"none",borderRadius:6,color:"#fff",padding:"5px 10px",cursor:"pointer",fontSize:12}}>Remove</button>
+          </div>
+        </div>
+      ):(
+        <div onClick={()=>ref.current.click()}
+          onDragOver={e=>{e.preventDefault();setDrag(true);}}
+          onDragLeave={()=>setDrag(false)}
+          onDrop={e=>{e.preventDefault();setDrag(false);process(e.dataTransfer.files[0]);}}
+          style={{border:`2px dashed ${drag?"#c94040":"#e0d0c0"}`,borderRadius:10,padding:"24px 20px",textAlign:"center",cursor:"pointer",background:drag?"#fff5f5":"#fdfaf7"}}>
+          <div style={{fontSize:28,marginBottom:8}}>📷</div>
+          <div style={{fontSize:13,color:"#7a5c3a",fontWeight:600}}>Click or drag & drop photo</div>
+          <div style={{fontSize:11,color:"#aaa",marginTop:4}}>JPG, PNG, WEBP — auto-compressed</div>
+        </div>
+      )}
+      <input ref={ref} type="file" accept="image/*" style={{display:"none"}} onChange={e=>process(e.target.files[0])}/>
+    </div>
+  );
+}
+
+// ── Ingredients Editor ────────────────────────────────────────────────────────
+function IngredientsEditor({ingredients,onChange}){
+  const add=()=>onChange([...ingredients,{id:Date.now(),name:"",qty:"",unit:"",cost:"",noPurchase:false}]);
+  const remove=id=>onChange(ingredients.filter(i=>i.id!==id));
+  const upd=(id,f,v)=>onChange(ingredients.map(i=>i.id===id?{...i,[f]:v}:i));
+  const sx={padding:"7px 8px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:12,background:"#fffdf9",color:"#3a2a1a",outline:"none",width:"100%"};
+  return (
+    <SectionBox title="🥕 Ingredients">
+      <div style={{display:"flex",justifyContent:"flex-end",marginTop:-36,marginBottom:10}}>
+        <button onClick={add} style={{background:"#c94040",border:"none",borderRadius:6,color:"#fff",padding:"5px 12px",cursor:"pointer",fontSize:12,fontWeight:700}}>+ Add</button>
+      </div>
+      {ingredients.length===0&&<div style={{textAlign:"center",padding:"12px 0",color:"#bba",fontSize:13,fontStyle:"italic"}}>No ingredients yet</div>}
+      {ingredients.length>0&&<div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr auto",gap:6,marginBottom:4}}>
+        {["Ingredient","Qty","Unit","Cost ($)",""].map((h,i)=><div key={i} style={{fontSize:10,color:"#aa8866",letterSpacing:1,textTransform:"uppercase"}}>{h}</div>)}
+      </div>}
+      {ingredients.map((ing,idx)=>(
+        <div key={ing.id}>
+          <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr auto",gap:6,marginBottom:4,alignItems:"center"}}>
+            <input value={ing.name} onChange={e=>upd(ing.id,"name",e.target.value)} placeholder={`Ingredient ${idx+1}`} style={sx}/>
+            <input value={ing.qty} onChange={e=>upd(ing.id,"qty",e.target.value)} placeholder="2" style={sx}/>
+            <select value={ing.unit} onChange={e=>upd(ing.id,"unit",e.target.value)} style={{...sx,cursor:"pointer"}}>
+              {UNITS.map(u=><option key={u} value={u}>{u||"—"}</option>)}
+            </select>
+            <input value={ing.noPurchase?"":ing.cost} onChange={e=>upd(ing.id,"cost",e.target.value)}
+              placeholder={ing.noPurchase?"On hand":"0.00"} disabled={ing.noPurchase}
+              type={ing.noPurchase?"text":"number"} min="0" step="0.01"
+              style={{...sx,background:ing.noPurchase?"#f5f0ea":"#fffdf9",color:ing.noPurchase?"#bba":"#3a2a1a"}}/>
+            <button onClick={()=>remove(ing.id)} style={{background:"none",border:"none",color:"#c94040",cursor:"pointer",fontSize:16,padding:"4px 6px"}}>✕</button>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:8}}>
+            <input type="checkbox" id={`np-${ing.id}`} checked={ing.noPurchase} onChange={e=>upd(ing.id,"noPurchase",e.target.checked)} style={{accentColor:"#c94040"}}/>
+            <label htmlFor={`np-${ing.id}`} style={{fontSize:11,color:"#7a5c3a",cursor:"pointer"}}>No purchase needed (on hand)</label>
+          </div>
+        </div>
+      ))}
+      {ingredients.some(i=>!i.noPurchase&&parseFloat(i.cost)>0)&&(
+        <div style={{borderTop:"1px solid #e8d5c0",marginTop:6,paddingTop:8,textAlign:"right"}}>
+          <span style={{fontSize:13,color:"#3a2a1a"}}>Total: <strong style={{color:"#c94040"}}>${ingredients.reduce((s,i)=>s+(i.noPurchase?0:parseFloat(i.cost)||0),0).toFixed(2)}</strong></span>
+        </div>
+      )}
+    </SectionBox>
+  );
+}
+
+// ── Instructions Editor ───────────────────────────────────────────────────────
+function InstructionsEditor({instructions,onChange}){
+  const add=()=>onChange([...instructions,{id:Date.now(),text:""}]);
+  const remove=id=>onChange(instructions.filter(s=>s.id!==id));
+  const upd=(id,v)=>onChange(instructions.map(s=>s.id===id?{...s,text:v}:s));
+  const move=(idx,dir)=>{const arr=[...instructions],sw=idx+dir;if(sw<0||sw>=arr.length)return;[arr[idx],arr[sw]]=[arr[sw],arr[idx]];onChange(arr);};
+  return (
+    <SectionBox title="📋 Instructions">
+      <div style={{display:"flex",justifyContent:"flex-end",marginTop:-36,marginBottom:10}}>
+        <button onClick={add} style={{background:"#c94040",border:"none",borderRadius:6,color:"#fff",padding:"5px 12px",cursor:"pointer",fontSize:12,fontWeight:700}}>+ Step</button>
+      </div>
+      {instructions.length===0&&<div style={{textAlign:"center",padding:"12px 0",color:"#bba",fontSize:13,fontStyle:"italic"}}>No steps yet</div>}
+      {instructions.map((step,idx)=>(
+        <div key={step.id} style={{display:"flex",gap:8,marginBottom:10,alignItems:"flex-start"}}>
+          <div style={{display:"flex",flexDirection:"column",gap:2,paddingTop:8,flexShrink:0}}>
+            <button onClick={()=>move(idx,-1)} disabled={idx===0} style={{background:"none",border:"1px solid #e0d0c0",borderRadius:4,cursor:idx===0?"not-allowed":"pointer",color:idx===0?"#ddd":"#888",fontSize:10,padding:"2px 5px"}}>▲</button>
+            <button onClick={()=>move(idx,1)} disabled={idx===instructions.length-1} style={{background:"none",border:"1px solid #e0d0c0",borderRadius:4,cursor:idx===instructions.length-1?"not-allowed":"pointer",color:idx===instructions.length-1?"#ddd":"#888",fontSize:10,padding:"2px 5px"}}>▼</button>
+          </div>
+          <div style={{width:26,height:26,borderRadius:"50%",background:"#c94040",color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'Playfair Display',serif",fontSize:12,fontWeight:700,flexShrink:0,marginTop:6}}>{idx+1}</div>
+          <textarea value={step.text} onChange={e=>upd(step.id,e.target.value)} placeholder={`Step ${idx+1}...`} rows={2}
+            style={{flex:1,padding:"7px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",resize:"vertical",width:"100%"}}/>
+          <button onClick={()=>remove(step.id)} style={{background:"none",border:"none",color:"#c94040",cursor:"pointer",fontSize:16,padding:"6px 4px",flexShrink:0}}>✕</button>
+        </div>
+      ))}
+    </SectionBox>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// RECIPES
+// ═══════════════════════════════════════════════════════════════════════════════
+function RecipeModal({recipe,onSave,onClose}){
+  const [form,setForm]=useState(recipe?{...recipe}:{...EMPTY_RECIPE,id:Date.now()});
+  const set=(k,v)=>setForm(f=>({...f,[k]:v}));
+  const pm=()=>{const c=parseFloat(form.ingredientCost)||0,s=parseFloat(form.sellPrice)||0;if(!s)return null;return(((s-c)/s)*100).toFixed(1);};
+  const cpp=()=>{const c=parseFloat(form.ingredientCost)||0,p=parseInt(form.portions)||0;if(!p)return null;return(c/p).toFixed(2);};
+  const spp=()=>{const s=parseFloat(form.sellPrice)||0,p=parseInt(form.portions)||0;if(!p)return null;return(s/p).toFixed(2);};
+  return (
+    <Overlay onClose={onClose} maxWidth={700}>
+      <ModalHeader title={recipe?"Edit Recipe":"New Recipe"} subtitle="Fill in the details below" onClose={onClose}/>
+      <div style={{padding:"0 24px 24px"}}>
+        <div style={{marginBottom:14}}>
+          <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:6}}>Card Color</div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+            {PALETTE.map(c=><div key={c} onClick={()=>set("imageColor",c)} style={{width:24,height:24,borderRadius:"50%",background:c,cursor:"pointer",border:form.imageColor===c?"3px solid #3a2a1a":"3px solid transparent"}}/>)}
+          </div>
+        </div>
+        <ImageUpload value={form.photo} onChange={v=>set("photo",v)}/>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"0 16px"}}>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="RECIPE NAME" value={form.name} onChange={v=>set("name",v)} placeholder="e.g. Beef Bourguignon"/></div>
+          <div style={{gridColumn:"1 / -1"}}>
+            <div style={{marginBottom:14}}>
+              <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>DESCRIPTION</div>
+              <textarea value={form.description} onChange={e=>set("description",e.target.value)} placeholder="Brief description..." rows={2}
+                style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",resize:"vertical"}}/>
+            </div>
+          </div>
+          <FSelect label="CATEGORY" value={form.category} onChange={v=>set("category",v)} options={RECIPE_CATS}/>
+          <FSelect label="STATUS" value={form.status} onChange={v=>set("status",v)} options={STATUS_OPTS}/>
+          <FSelect label="DIFFICULTY" value={form.difficulty} onChange={v=>set("difficulty",v)} options={DIFFICULTIES}/>
+          {form.status==="Made"&&<FInput label="DATE MADE" value={form.dateMade} onChange={v=>set("dateMade",v)} type="date"/>}
+        </div>
+        <SectionBox title="⏱ Timing">
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"0 12px"}}>
+            <FInput label="PREP (MIN)" value={form.prepTime} onChange={v=>set("prepTime",v)} type="number" min="0" placeholder="15"/>
+            <FInput label="COOK (MIN)" value={form.cookTime} onChange={v=>set("cookTime",v)} type="number" min="0" placeholder="45"/>
+            <FInput label="TOTAL (MIN)" value={form.totalTime||(form.prepTime&&form.cookTime?String(parseInt(form.prepTime||0)+parseInt(form.cookTime||0)):"")} onChange={v=>set("totalTime",v)} type="number" min="0" placeholder="60"/>
+          </div>
+        </SectionBox>
+        {form.status==="Made"&&(
+          <SectionBox title="★ Ratings">
+            <StarRating label="FLAVOR" value={form.flavorRating} onChange={v=>set("flavorRating",v)}/>
+            <StarRating label="PRESENTATION" value={form.presentationRating} onChange={v=>set("presentationRating",v)}/>
+          </SectionBox>
+        )}
+        <SectionBox title="💰 Cost & Pricing">
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"0 12px"}}>
+            <FInput label="COST ($)" value={form.ingredientCost} onChange={v=>set("ingredientCost",v)} type="number" min="0" step="0.01"/>
+            <FInput label="SELL ($)" value={form.sellPrice} onChange={v=>set("sellPrice",v)} type="number" min="0" step="0.01"/>
+            <FInput label="PORTIONS" value={form.portions} onChange={v=>set("portions",v)} type="number" min="1"/>
+          </div>
+          {(cpp()||spp()||pm())&&<div style={{display:"flex",gap:16,flexWrap:"wrap",marginBottom:8}}>
+            {cpp()&&<div style={{fontSize:12,color:"#7a5c3a"}}>Cost/portion: <strong>${cpp()}</strong></div>}
+            {spp()&&<div style={{fontSize:12,color:"#7a5c3a"}}>Sell/portion: <strong>${spp()}</strong></div>}
+            {pm()&&<div style={{fontSize:12,fontWeight:700,color:parseFloat(pm())>60?"#2e7d32":parseFloat(pm())>40?"#f57c00":"#c62828"}}>Margin: {pm()}%</div>}
+          </div>}
+          <div style={{background:"#fff8f0",border:"1px solid #f0e0d0",borderRadius:8,padding:"10px 12px"}}>
+            <div style={{fontSize:11,color:"#7a5c3a",fontWeight:700,letterSpacing:0.5,marginBottom:6}}>📊 MARGIN GUIDE</div>
+            {[["#2e7d32","Green >60%","healthy"],["#f57c00","Orange 40–60%","moderate"],["#c62828","Red <40%","needs review"]].map(([c,l,d])=>(
+              <div key={l} style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+                <span style={{width:10,height:10,borderRadius:"50%",background:c,flexShrink:0,display:"inline-block"}}/>
+                <span style={{fontSize:11,color:"#5a4030"}}><strong style={{color:c}}>{l}</strong> — {d}</span>
+              </div>
+            ))}
+          </div>
+        </SectionBox>
+        <SectionBox title="❄️ Storage & Reheating">
+          <Toggle label="Freezer Friendly" value={form.freezerFriendly} onChange={v=>set("freezerFriendly",v)} description="Can this be frozen?"/>
+          <CheckboxGroup label="REHEATING OPTIONS" options={REHEAT_OPTS} selected={form.reheating} onChange={v=>set("reheating",v)}/>
+        </SectionBox>
+        <SectionBox title="🍽️ Menu Status">
+          <Toggle label="Add to Menu" value={form.onMenu} onChange={v=>set("onMenu",v)} description="Feature on your menu?"/>
+        </SectionBox>
+        <IngredientsEditor ingredients={form.ingredients||[]} onChange={v=>set("ingredients",v)}/>
+        <InstructionsEditor instructions={form.instructions||[]} onChange={v=>set("instructions",v)}/>
+        <div style={{marginBottom:20}}>
+          <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>NOTES & TIPS</div>
+          <textarea value={form.notes} onChange={e=>set("notes",e.target.value)} placeholder="Tips, variations, substitutions..." rows={3}
+            style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",resize:"vertical"}}/>
+        </div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+          <BtnSecondary onClick={onClose}>Cancel</BtnSecondary>
+          <BtnPrimary onClick={()=>form.name.trim()&&onSave(form)} disabled={!form.name.trim()}>{recipe?"Save Changes":"Add Recipe"}</BtnPrimary>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+function RecipeCard({recipe,onEdit,onDelete,onView}){
+  const [hov,setHov]=useState(false);
+  const cpp=()=>{const c=parseFloat(recipe.ingredientCost)||0,p=parseInt(recipe.portions)||0;if(!c||!p)return null;return(c/p).toFixed(2);};
+  const mgn=()=>{const c=parseFloat(recipe.ingredientCost)||0,s=parseFloat(recipe.sellPrice)||0;if(!s)return null;return(((s-c)/s)*100).toFixed(0);};
+  const tot=recipe.totalTime||(recipe.prepTime&&recipe.cookTime?parseInt(recipe.prepTime||0)+parseInt(recipe.cookTime||0):null)||recipe.cookTime;
+  const diffColor={Easy:"#4CAF50",Medium:"#FF9800",Hard:"#E91E63",Expert:"#9C27B0"};
+  return (
+    <div onClick={onView} onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)}
+      style={{background:"#fff",borderRadius:14,overflow:"hidden",boxShadow:hov?"0 10px 32px rgba(100,40,0,.15)":"0 4px 20px rgba(100,40,0,.08)",border:"1.5px solid #f0e0d0",cursor:"pointer",transform:hov?"translateY(-3px)":"none",transition:"transform .15s, box-shadow .15s",display:"flex",flexDirection:"column"}}>
+      {recipe.photo?(
+        <div style={{height:140,overflow:"hidden",position:"relative"}}>
+          <img src={recipe.photo} alt="" style={{width:"100%",height:"100%",objectFit:"cover",display:"block"}}/>
+          <div style={{position:"absolute",inset:0,background:"linear-gradient(to bottom, transparent 50%, rgba(0,0,0,.35) 100%)"}}/>
+          <div style={{position:"absolute",bottom:0,left:0,right:0,height:4,background:recipe.imageColor||"#c94040"}}/>
+        </div>
+      ):<div style={{height:6,background:recipe.imageColor||"#c94040"}}/>}
+      <div style={{padding:"14px 16px",flex:1}}>
+        <div style={{display:"flex",flexWrap:"wrap",gap:5,marginBottom:8}}>
+          <Badge color={recipe.status==="Made"?"#2196F3":"#9E9E9E"}>{recipe.status}</Badge>
+          <Badge color={diffColor[recipe.difficulty]||"#888"}>{recipe.difficulty}</Badge>
+          {recipe.onMenu&&<Badge color="#c94040">🍽️ Menu</Badge>}
+          {recipe.freezerFriendly&&<Badge color="#1565c0">❄️ Freezer</Badge>}
+        </div>
+        <div style={{fontFamily:"'Playfair Display',serif",fontSize:17,fontWeight:700,color:"#2a1a0a",marginBottom:4,lineHeight:1.2}}>{recipe.name}</div>
+        <div style={{fontSize:11,color:"#c94040",letterSpacing:1,textTransform:"uppercase",marginBottom:6}}>{recipe.category}</div>
+        {recipe.description&&<div style={{fontSize:12,color:"#888",lineHeight:1.5,marginBottom:8,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical"}}>{recipe.description}</div>}
+        <div style={{display:"flex",gap:12,flexWrap:"wrap",marginBottom:6}}>
+          {tot&&<span style={{fontSize:12,color:"#7a5c3a"}}>⏱ {tot}min</span>}
+          {recipe.ingredientCost&&<span style={{fontSize:12,color:"#7a5c3a"}}>💰 ${recipe.ingredientCost}</span>}
+          {cpp()&&<span style={{fontSize:12,color:"#7a5c3a"}}>🍴 ${cpp()}/ea</span>}
+          {mgn()&&<span style={{fontSize:12,fontWeight:700,color:parseFloat(mgn())>60?"#2e7d32":parseFloat(mgn())>40?"#f57c00":"#c62828"}}>{mgn()}% margin</span>}
+        </div>
+        {recipe.status==="Made"&&(recipe.flavorRating>0||recipe.presentationRating>0)&&(
+          <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+            {recipe.flavorRating>0&&<span style={{fontSize:12,color:"#7a5c3a"}}>Flavor: {"★".repeat(recipe.flavorRating)}{"☆".repeat(5-recipe.flavorRating)}</span>}
+            {recipe.presentationRating>0&&<span style={{fontSize:12,color:"#7a5c3a"}}>Look: {"★".repeat(recipe.presentationRating)}{"☆".repeat(5-recipe.presentationRating)}</span>}
+          </div>
+        )}
+      </div>
+      <div onClick={e=>e.stopPropagation()} style={{padding:"10px 16px",borderTop:"1px solid #f5ebe0",display:"flex",gap:8,background:"#fffdf9"}}>
+        <button onClick={e=>{e.stopPropagation();onEdit();}} style={{flex:1,padding:"6px 0",background:"#fff",border:"1.5px solid #e0d0c0",borderRadius:6,color:"#7a5c3a",cursor:"pointer",fontSize:12}}>Edit</button>
+        <button onClick={e=>{e.stopPropagation();onDelete();}} style={{padding:"6px 12px",background:"#fff5f5",border:"1.5px solid #ffd5d5",borderRadius:6,color:"#c94040",cursor:"pointer",fontSize:12}}>✕</button>
+      </div>
+    </div>
+  );
+}
+
+function RecipesPage({recipes,onSave,onDelete}){
+  const [showForm,setShowForm]=useState(false);
+  const [editR,setEditR]=useState(null);
+  const [search,setSearch]=useState("");
+  const [fStatus,setFStatus]=useState("All");
+  const [fCat,setFCat]=useState("All");
+  const [fMenu,setFMenu]=useState(false);
+  const [fFreeze,setFFreeze]=useState(false);
+
+  const filtered=recipes.filter(r=>{
+    if(search&&!r.name.toLowerCase().includes(search.toLowerCase())&&!r.description?.toLowerCase().includes(search.toLowerCase()))return false;
+    if(fStatus!=="All"&&r.status!==fStatus)return false;
+    if(fCat!=="All"&&r.category!==fCat)return false;
+    if(fMenu&&!r.onMenu)return false;
+    if(fFreeze&&!r.freezerFriendly)return false;
+    return true;
+  });
+
+  return (
+    <div>
+      {/* Filter bar */}
+      <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"12px 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="🔍 Search recipes..."
+            style={{padding:"7px 14px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,outline:"none",minWidth:180,background:"#fffdf9"}}/>
+          <select value={fStatus} onChange={e=>setFStatus(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{STATUS_OPTS.map(s=><option key={s}>{s}</option>)}
+          </select>
+          <select value={fCat} onChange={e=>setFCat(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{RECIPE_CATS.map(c=><option key={c}>{c}</option>)}
+          </select>
+          <Chip active={fMenu} onClick={()=>setFMenu(f=>!f)}>🍽️ On Menu</Chip>
+          <Chip active={fFreeze} onClick={()=>setFFreeze(f=>!f)}>❄️ Freezer</Chip>
+          {(search||fStatus!=="All"||fCat!=="All"||fMenu||fFreeze)&&
+            <button onClick={()=>{setSearch("");setFStatus("All");setFCat("All");setFMenu(false);setFFreeze(false);}} style={{background:"none",border:"none",color:"#c94040",cursor:"pointer",fontSize:12,textDecoration:"underline"}}>Clear</button>}
+        </div>
+      </div>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"24px"}}>
+        {filtered.length===0?(
+          <EmptyState icon="📖" title={recipes.length===0?"Your recipe book is empty":"No matches"} sub={recipes.length===0?"Add your first recipe!":"Try different filters."} action={recipes.length===0?"Add First Recipe":null} onAction={()=>setShowForm(true)}/>
+        ):(
+          <>
+            <div style={{fontSize:13,color:"#888",marginBottom:16}}>{filtered.length} recipe{filtered.length!==1?"s":""}</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(270px,1fr))",gap:20}}>
+              {filtered.map(r=><RecipeCard key={r.id} recipe={r} onView={()=>{setEditR(r);setShowForm(true);}} onEdit={()=>{setEditR(r);setShowForm(true);}} onDelete={()=>{if(window.confirm("Delete this recipe?"))onDelete(r.id);}}/>)}
+            </div>
+          </>
+        )}
+      </div>
+      {showForm&&<RecipeModal recipe={editR} onSave={f=>{onSave(f);setShowForm(false);setEditR(null);}} onClose={()=>{setShowForm(false);setEditR(null);}}/>}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// VENDORS
+// ═══════════════════════════════════════════════════════════════════════════════
+function VendorModal({vendor,onSave,onClose}){
+  const [f,setF]=useState(vendor?{...vendor}:{...EMPTY_VENDOR,id:Date.now()});
+  const set=(k,v)=>setF(p=>({...p,[k]:v}));
+  return (
+    <Overlay onClose={onClose} maxWidth={580}>
+      <ModalHeader title={vendor?"Edit Vendor":"New Vendor"} subtitle="Track your supplier contacts" onClose={onClose}/>
+      <div style={{padding:"0 24px 24px"}}>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"0 16px"}}>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="VENDOR / BUSINESS NAME" value={f.name} onChange={v=>set("name",v)} placeholder="e.g. Fresh Valley Farms"/></div>
+          <FSelect label="CATEGORY" value={f.category} onChange={v=>set("category",v)} options={VENDOR_CATS}/>
+          <FInput label="CONTACT PERSON" value={f.contactName} onChange={v=>set("contactName",v)} placeholder="Jane Smith"/>
+          <FInput label="PHONE" value={f.phone} onChange={v=>set("phone",v)} placeholder="+1 555 000 0000" type="tel"/>
+          <FInput label="EMAIL" value={f.email} onChange={v=>set("email",v)} placeholder="orders@vendor.com" type="email"/>
+          <FInput label="WEBSITE" value={f.website} onChange={v=>set("website",v)} placeholder="www.vendor.com"/>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="ADDRESS" value={f.address} onChange={v=>set("address",v)} placeholder="123 Market St, City, State"/></div>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="PAYMENT TERMS" value={f.paymentTerms} onChange={v=>set("paymentTerms",v)} placeholder="e.g. Net 30, COD, Credit Card"/></div>
+        </div>
+        <StarRating label="RELIABILITY RATING" value={f.rating} onChange={v=>set("rating",v)}/>
+        <Toggle label="Favourite Vendor" value={f.favorite} onChange={v=>set("favorite",v)} description="Mark as a go-to supplier"/>
+        <div style={{marginBottom:20}}>
+          <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>NOTES</div>
+          <textarea value={f.notes} onChange={e=>set("notes",e.target.value)} placeholder="Minimum orders, lead times, special terms..." rows={3}
+            style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",resize:"vertical"}}/>
+        </div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+          <BtnSecondary onClick={onClose}>Cancel</BtnSecondary>
+          <BtnPrimary onClick={()=>f.name.trim()&&onSave(f)} disabled={!f.name.trim()}>{vendor?"Save Changes":"Add Vendor"}</BtnPrimary>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+function VendorCard({vendor,onEdit,onDelete}){
+  const catColor={Produce:"#4CAF50","Meat & Seafood":"#E91E63",Dairy:"#2196F3","Dry Goods":"#FF9800",Beverages:"#9C27B0",Bakery:"#c97840",Packaging:"#607D8B","Equipment & Rentals":"#795548",Cleaning:"#00BCD4",Other:"#9E9E9E"};
+  return (
+    <div style={{background:"#fff",borderRadius:14,border:"1.5px solid #f0e0d0",boxShadow:"0 4px 20px rgba(100,40,0,.07)",overflow:"hidden"}}>
+      <div style={{height:5,background:catColor[vendor.category]||"#c94040"}}/>
+      <div style={{padding:"16px 18px"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
+          <div>
+            <div style={{fontFamily:"'Playfair Display',serif",fontSize:16,fontWeight:700,color:"#2a1a0a"}}>{vendor.favorite?"⭐ ":""}{vendor.name}</div>
+            <Badge color={catColor[vendor.category]||"#888"}>{vendor.category}</Badge>
+          </div>
+          {vendor.rating>0&&<div style={{fontSize:13,color:"#c94040",letterSpacing:1}}>{"★".repeat(vendor.rating)}{"☆".repeat(5-vendor.rating)}</div>}
+        </div>
+        {vendor.contactName&&<div style={{fontSize:13,color:"#5a4030",marginBottom:4}}>👤 {vendor.contactName}</div>}
+        {vendor.phone&&<a href={`tel:${vendor.phone}`} style={{display:"block",fontSize:13,color:"#2196F3",textDecoration:"none",marginBottom:4}}>📞 {vendor.phone}</a>}
+        {vendor.email&&<a href={`mailto:${vendor.email}`} style={{display:"block",fontSize:13,color:"#2196F3",textDecoration:"none",marginBottom:4}}>✉️ {vendor.email}</a>}
+        {vendor.paymentTerms&&<div style={{fontSize:12,color:"#888",marginTop:4}}>💳 {vendor.paymentTerms}</div>}
+        {vendor.notes&&<div style={{fontSize:12,color:"#888",marginTop:6,lineHeight:1.5,fontStyle:"italic",borderTop:"1px solid #f0e0d0",paddingTop:8}}>{vendor.notes.length>100?vendor.notes.slice(0,100)+"…":vendor.notes}</div>}
+      </div>
+      <div style={{padding:"10px 16px",borderTop:"1px solid #f5ebe0",display:"flex",gap:8,background:"#fffdf9"}}>
+        <button onClick={onEdit} style={{flex:1,padding:"6px 0",background:"#fff",border:"1.5px solid #e0d0c0",borderRadius:6,color:"#7a5c3a",cursor:"pointer",fontSize:12}}>Edit</button>
+        <button onClick={onDelete} style={{padding:"6px 12px",background:"#fff5f5",border:"1.5px solid #ffd5d5",borderRadius:6,color:"#c94040",cursor:"pointer",fontSize:12}}>✕</button>
+      </div>
+    </div>
+  );
+}
+
+function VendorsPage({vendors,onSave,onDelete}){
+  const [showForm,setShowForm]=useState(false);
+  const [editV,setEditV]=useState(null);
+  const [search,setSearch]=useState("");
+  const [fCat,setFCat]=useState("All");
+  const [fFav,setFFav]=useState(false);
+
+  const filtered=vendors.filter(v=>{
+    if(search&&!v.name.toLowerCase().includes(search.toLowerCase())&&!v.contactName?.toLowerCase().includes(search.toLowerCase()))return false;
+    if(fCat!=="All"&&v.category!==fCat)return false;
+    if(fFav&&!v.favorite)return false;
+    return true;
+  });
+
+  return (
+    <div>
+      <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"12px 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="🔍 Search vendors..."
+            style={{padding:"7px 14px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,outline:"none",minWidth:180,background:"#fffdf9"}}/>
+          <select value={fCat} onChange={e=>setFCat(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{VENDOR_CATS.map(c=><option key={c}>{c}</option>)}
+          </select>
+          <Chip active={fFav} onClick={()=>setFFav(f=>!f)}>⭐ Favourites</Chip>
+          {(search||fCat!=="All"||fFav)&&<button onClick={()=>{setSearch("");setFCat("All");setFFav(false);}} style={{background:"none",border:"none",color:"#c94040",cursor:"pointer",fontSize:12,textDecoration:"underline"}}>Clear</button>}
+        </div>
+      </div>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"24px"}}>
+        {filtered.length===0?(
+          <EmptyState icon="🤝" title={vendors.length===0?"No vendors yet":"No matches"} sub={vendors.length===0?"Add your first supplier contact.":"Try different filters."} action={vendors.length===0?"Add Vendor":null} onAction={()=>setShowForm(true)}/>
+        ):(
+          <>
+            <div style={{fontSize:13,color:"#888",marginBottom:16}}>{filtered.length} vendor{filtered.length!==1?"s":""}</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(270px,1fr))",gap:20}}>
+              {filtered.map(v=><VendorCard key={v.id} vendor={v} onEdit={()=>{setEditV(v);setShowForm(true);}} onDelete={()=>{if(window.confirm("Delete this vendor?"))onDelete(v.id);}}/>)}
+            </div>
+          </>
+        )}
+      </div>
+      {showForm&&<VendorModal vendor={editV} onSave={f=>{onSave(f);setShowForm(false);setEditV(null);}} onClose={()=>{setShowForm(false);setEditV(null);}}/>}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// EQUIPMENT / GIG CHECKLISTS
+// ═══════════════════════════════════════════════════════════════════════════════
+function GigModal({gig,onSave,onClose}){
+  const [f,setF]=useState(gig?{...gig,equipment:[...gig.equipment.map(e=>({...e}))]}:{...EMPTY_GIG,id:Date.now()});
+  const set=(k,v)=>setF(p=>({...p,[k]:v}));
+  const addItem=()=>setF(p=>({...p,equipment:[...p.equipment,{id:Date.now(),name:"",category:"Kitchen Equipment",qtyNeeded:1,qtySent:0,packed:false,notes:""}]}));
+  const removeItem=id=>setF(p=>({...p,equipment:p.equipment.filter(e=>e.id!==id)}));
+  const updItem=(id,k,v)=>setF(p=>({...p,equipment:p.equipment.map(e=>e.id===id?{...e,[k]:v}:e)}));
+  const sx={padding:"7px 8px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:12,background:"#fffdf9",color:"#3a2a1a",outline:"none",width:"100%"};
+  return (
+    <Overlay onClose={onClose} maxWidth={750}>
+      <ModalHeader title={gig?"Edit Gig":"New Catering Gig"} subtitle="Set up event details & equipment checklist" onClose={onClose}/>
+      <div style={{padding:"0 24px 24px"}}>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"0 16px"}}>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="GIG / EVENT NAME" value={f.gigName} onChange={v=>set("gigName",v)} placeholder="e.g. Johnson Wedding Reception"/></div>
+          <FInput label="CLIENT NAME" value={f.clientName} onChange={v=>set("clientName",v)} placeholder="Client name"/>
+          <FInput label="DATE" value={f.date} onChange={v=>set("date",v)} type="date"/>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="LOCATION / VENUE" value={f.location} onChange={v=>set("location",v)} placeholder="123 Event Hall, City"/></div>
+          <FSelect label="STATUS" value={f.status} onChange={v=>set("status",v)} options={["Upcoming","In Progress","Complete","Cancelled"]}/>
+        </div>
+        {/* Equipment list */}
+        <div style={{background:"#fdf6ef",border:"1px solid #f0e0d0",borderRadius:10,padding:"14px 16px",marginBottom:16}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <div style={{fontFamily:"'Playfair Display',serif",fontSize:14,color:"#3a2a1a",fontWeight:700}}>🧳 Equipment Checklist</div>
+            <button onClick={addItem} style={{background:"#c94040",border:"none",borderRadius:6,color:"#fff",padding:"5px 12px",cursor:"pointer",fontSize:12,fontWeight:700}}>+ Item</button>
+          </div>
+          {f.equipment.length===0&&<div style={{textAlign:"center",padding:"12px 0",color:"#bba",fontSize:13,fontStyle:"italic"}}>No equipment added yet</div>}
+          {f.equipment.length>0&&(
+            <div style={{display:"grid",gridTemplateColumns:"2fr 1.2fr 0.8fr 0.8fr auto",gap:6,marginBottom:4}}>
+              {["Item","Category","Qty Needed","Qty Sent",""].map((h,i)=><div key={i} style={{fontSize:10,color:"#aa8866",letterSpacing:1,textTransform:"uppercase"}}>{h}</div>)}
+            </div>
+          )}
+          {f.equipment.map((item)=>(
+            <div key={item.id} style={{marginBottom:10}}>
+              <div style={{display:"grid",gridTemplateColumns:"2fr 1.2fr 0.8fr 0.8fr auto",gap:6,alignItems:"center",marginBottom:4}}>
+                <input value={item.name} onChange={e=>updItem(item.id,"name",e.target.value)} placeholder="Item name" style={sx}/>
+                <select value={item.category} onChange={e=>updItem(item.id,"category",e.target.value)} style={{...sx,cursor:"pointer"}}>
+                  {EQUIP_CATS.map(c=><option key={c} value={c}>{c}</option>)}
+                </select>
+                <input value={item.qtyNeeded} onChange={e=>updItem(item.id,"qtyNeeded",e.target.value)} type="number" min="0" style={sx}/>
+                <input value={item.qtySent} onChange={e=>updItem(item.id,"qtySent",e.target.value)} type="number" min="0" style={sx}/>
+                <button onClick={()=>removeItem(item.id)} style={{background:"none",border:"none",color:"#c94040",cursor:"pointer",fontSize:16,padding:"4px"}}>✕</button>
+              </div>
+              <input value={item.notes} onChange={e=>updItem(item.id,"notes",e.target.value)} placeholder="Notes (optional)" style={{...sx,marginBottom:0,fontSize:11}}/>
+            </div>
+          ))}
+        </div>
+        <div style={{marginBottom:20}}>
+          <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>NOTES</div>
+          <textarea value={f.notes} onChange={e=>set("notes",e.target.value)} placeholder="Setup instructions, dietary notes, special requirements..." rows={3}
+            style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",resize:"vertical"}}/>
+        </div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+          <BtnSecondary onClick={onClose}>Cancel</BtnSecondary>
+          <BtnPrimary onClick={()=>f.gigName.trim()&&onSave(f)} disabled={!f.gigName.trim()}>{gig?"Save Changes":"Create Gig"}</BtnPrimary>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+function GigCard({gig,onEdit,onDelete,onView}){
+  const packed=gig.equipment.filter(e=>e.packed).length;
+  const total=gig.equipment.length;
+  const pct=total>0?Math.round((packed/total)*100):0;
+  const statusColor={Upcoming:"#FF9800","In Progress":"#2196F3",Complete:"#4CAF50",Cancelled:"#9E9E9E"};
+  return (
+    <div style={{background:"#fff",borderRadius:14,border:"1.5px solid #f0e0d0",boxShadow:"0 4px 20px rgba(100,40,0,.07)",overflow:"hidden"}}>
+      <div style={{height:5,background:statusColor[gig.status]||"#c94040"}}/>
+      <div style={{padding:"16px 18px"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
+          <div style={{fontFamily:"'Playfair Display',serif",fontSize:16,fontWeight:700,color:"#2a1a0a",flex:1,marginRight:8}}>{gig.gigName}</div>
+          <Badge color={statusColor[gig.status]||"#888"}>{gig.status}</Badge>
+        </div>
+        {gig.clientName&&<div style={{fontSize:13,color:"#5a4030",marginBottom:3}}>👤 {gig.clientName}</div>}
+        {gig.date&&<div style={{fontSize:13,color:"#5a4030",marginBottom:3}}>📅 {new Date(gig.date+"T12:00").toLocaleDateString("en-US",{weekday:"short",year:"numeric",month:"short",day:"numeric"})}</div>}
+        {gig.location&&<div style={{fontSize:13,color:"#5a4030",marginBottom:8}}>📍 {gig.location}</div>}
+        {total>0&&(
+          <div style={{marginTop:8}}>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#7a5c3a",marginBottom:4}}>
+              <span>Equipment packed</span><span style={{fontWeight:700}}>{packed}/{total} ({pct}%)</span>
+            </div>
+            <div style={{height:8,background:"#f0e0d0",borderRadius:4,overflow:"hidden"}}>
+              <div style={{height:"100%",width:`${pct}%`,background:pct===100?"#4CAF50":"#c94040",transition:"width .3s",borderRadius:4}}/>
+            </div>
+          </div>
+        )}
+      </div>
+      <div style={{padding:"10px 16px",borderTop:"1px solid #f5ebe0",display:"flex",gap:8,background:"#fffdf9"}}>
+        <button onClick={onView} style={{flex:1,padding:"6px 0",background:"#c94040",border:"none",borderRadius:6,color:"#fff",cursor:"pointer",fontSize:12,fontWeight:700}}>Open Checklist</button>
+        <button onClick={onEdit} style={{padding:"6px 12px",background:"#fff",border:"1.5px solid #e0d0c0",borderRadius:6,color:"#7a5c3a",cursor:"pointer",fontSize:12}}>Edit</button>
+        <button onClick={onDelete} style={{padding:"6px 12px",background:"#fff5f5",border:"1.5px solid #ffd5d5",borderRadius:6,color:"#c94040",cursor:"pointer",fontSize:12}}>✕</button>
+      </div>
+    </div>
+  );
+}
+
+function GigChecklistModal({gig,onUpdate,onClose}){
+  const [items,setItems]=useState([...gig.equipment.map(e=>({...e}))]);
+  const toggle=id=>setItems(prev=>prev.map(e=>e.id===id?{...e,packed:!e.packed}:e));
+  const packed=items.filter(e=>e.packed).length;
+  const total=items.length;
+  const pct=total>0?Math.round((packed/total)*100):0;
+  const cats=[...new Set(items.map(e=>e.category))];
+  const statusColor={Upcoming:"#FF9800","In Progress":"#2196F3",Complete:"#4CAF50",Cancelled:"#9E9E9E"};
+  return (
+    <Overlay onClose={onClose} maxWidth={600}>
+      <ModalHeader title={gig.gigName} subtitle={gig.clientName?`Client: ${gig.clientName}`:"Equipment Checklist"} onClose={onClose}/>
+      <div style={{padding:"0 24px 24px"}}>
+        {gig.date&&<div style={{fontSize:13,color:"#7a5c3a",marginBottom:4}}>📅 {new Date(gig.date+"T12:00").toLocaleDateString("en-US",{weekday:"long",year:"numeric",month:"long",day:"numeric"})}</div>}
+        {gig.location&&<div style={{fontSize:13,color:"#7a5c3a",marginBottom:16}}>📍 {gig.location}</div>}
+        {/* Progress */}
+        <div style={{background:"#fdf6ef",border:"1px solid #f0e0d0",borderRadius:10,padding:"14px 16px",marginBottom:16}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+            <span style={{fontFamily:"'Playfair Display',serif",fontWeight:700,fontSize:14,color:"#3a2a1a"}}>Packing Progress</span>
+            <span style={{fontWeight:700,fontSize:18,color:pct===100?"#4CAF50":"#c94040"}}>{packed}/{total}</span>
+          </div>
+          <div style={{height:12,background:"#e8d5c0",borderRadius:6,overflow:"hidden"}}>
+            <div style={{height:"100%",width:`${pct}%`,background:pct===100?"#4CAF50":"#c94040",transition:"width .3s",borderRadius:6}}/>
+          </div>
+          {pct===100&&<div style={{textAlign:"center",marginTop:8,color:"#4CAF50",fontWeight:700,fontSize:14}}>✅ All packed! Ready to go.</div>}
+        </div>
+        {/* Checklist by category */}
+        {total===0&&<div style={{textAlign:"center",padding:32,color:"#bba",fontStyle:"italic"}}>No equipment items. Edit gig to add items.</div>}
+        {cats.map(cat=>{
+          const catItems=items.filter(e=>e.category===cat);
+          return (
+            <div key={cat} style={{marginBottom:16}}>
+              <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:8,fontWeight:700}}>{cat}</div>
+              {catItems.map(item=>(
+                <div key={item.id} onClick={()=>toggle(item.id)}
+                  style={{display:"flex",alignItems:"center",gap:12,padding:"10px 14px",borderRadius:8,marginBottom:6,cursor:"pointer",background:item.packed?"#f0fff4":"#fff",border:`1.5px solid ${item.packed?"#81C784":"#f0e0d0"}`,transition:"all .15s"}}>
+                  <div style={{width:24,height:24,borderRadius:6,border:`2px solid ${item.packed?"#4CAF50":"#ddd"}`,background:item.packed?"#4CAF50":"#fff",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,transition:"all .15s"}}>
+                    {item.packed&&<span style={{color:"#fff",fontSize:14,lineHeight:1}}>✓</span>}
+                  </div>
+                  <div style={{flex:1}}>
+                    <div style={{fontSize:14,color:item.packed?"#2e7d32":"#3a2a1a",fontWeight:item.packed?600:400,textDecoration:item.packed?"line-through":"none"}}>{item.name}</div>
+                    {(item.qtyNeeded||item.qtySent||item.notes)&&(
+                      <div style={{fontSize:11,color:"#999",marginTop:2}}>
+                        {item.qtyNeeded?`Needed: ${item.qtyNeeded}`:""}
+                        {item.qtySent?` · Sent: ${item.qtySent}`:""}
+                        {item.notes?` · ${item.notes}`:""}
+                      </div>
+                    )}
+                  </div>
+                  <Badge color={item.packed?"#4CAF50":"#ddd"}>{item.packed?"Packed":"Pending"}</Badge>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+        {gig.notes&&<div style={{background:"#fdf6ef",border:"1px solid #f0e0d0",borderRadius:10,padding:"12px 16px",marginBottom:16}}>
+          <div style={{fontFamily:"'Playfair Display',serif",fontSize:13,fontWeight:700,color:"#3a2a1a",marginBottom:4}}>Notes</div>
+          <p style={{fontSize:13,color:"#666",lineHeight:1.7,margin:0}}>{gig.notes}</p>
+        </div>}
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+          <BtnSecondary onClick={onClose}>Cancel</BtnSecondary>
+          <BtnPrimary onClick={()=>onUpdate(items)}>Save Progress</BtnPrimary>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+function EquipmentPage({gigs,onSave,onDelete,onUpdateChecklist}){
+  const [showForm,setShowForm]=useState(false);
+  const [editG,setEditG]=useState(null);
+  const [viewG,setViewG]=useState(null);
+  const [fStatus,setFStatus]=useState("All");
+  const filtered=fStatus==="All"?gigs:gigs.filter(g=>g.status===fStatus);
+  return (
+    <div>
+      <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"12px 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <select value={fStatus} onChange={e=>setFStatus(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{["Upcoming","In Progress","Complete","Cancelled"].map(s=><option key={s}>{s}</option>)}
+          </select>
+        </div>
+      </div>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"24px"}}>
+        {filtered.length===0?(
+          <EmptyState icon="🧳" title={gigs.length===0?"No catering gigs yet":"No matches"} sub={gigs.length===0?"Create your first gig and set up an equipment checklist.":"Try different filters."} action={gigs.length===0?"Create Gig":null} onAction={()=>setShowForm(true)}/>
+        ):(
+          <>
+            <div style={{fontSize:13,color:"#888",marginBottom:16}}>{filtered.length} gig{filtered.length!==1?"s":""}</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(300px,1fr))",gap:20}}>
+              {filtered.map(g=><GigCard key={g.id} gig={g} onView={()=>setViewG(g)} onEdit={()=>{setEditG(g);setShowForm(true);}} onDelete={()=>{if(window.confirm("Delete this gig?"))onDelete(g.id);}}/>)}
+            </div>
+          </>
+        )}
+      </div>
+      {showForm&&<GigModal gig={editG} onSave={f=>{onSave(f);setShowForm(false);setEditG(null);}} onClose={()=>{setShowForm(false);setEditG(null);}}/>}
+      {viewG&&!showForm&&<GigChecklistModal gig={viewG} onUpdate={items=>{onUpdateChecklist(viewG.id,items);setViewG(null);}} onClose={()=>setViewG(null)}/>}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// INVOICES
+// ═══════════════════════════════════════════════════════════════════════════════
+function makeInvNum(){
+  const n=ls.get("invCounter")||100;
+  ls.set("invCounter",n+1);
+  return `INV-${new Date().getFullYear()}-${String(n+1).padStart(4,"0")}`;
+}
+
+function calcInvoice(items,taxRate){
+  const sub=items.reduce((s,i)=>(s+(parseFloat(i.qty)||0)*(parseFloat(i.unitPrice)||0)),0);
+  const tax=sub*(parseFloat(taxRate)||0)/100;
+  return{sub,tax,total:sub+tax};
+}
+
+function printInvoice(invoice,biz){
+  const{sub,tax,total}=calcInvoice(invoice.items,invoice.taxRate);
+  const html=`<!DOCTYPE html>
+<html><head><meta charset="UTF-8"/>
+<style>
+  body{font-family:'Helvetica Neue',Arial,sans-serif;color:#222;margin:0;padding:0}
+  .page{max-width:800px;margin:0 auto;padding:48px}
+  .header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:40px;padding-bottom:24px;border-bottom:3px solid #c94040}
+  .biz-name{font-size:26px;font-weight:900;color:#2a1a0a;margin-bottom:6px}
+  .biz-info{font-size:12px;color:#777;line-height:1.8}
+  .inv-meta{text-align:right}
+  .inv-title{font-size:32px;font-weight:900;color:#c94040;text-transform:uppercase;letter-spacing:2px}
+  .inv-num{font-size:14px;color:#555;margin-top:4px}
+  .inv-date{font-size:13px;color:#555}
+  .section{display:flex;justify-content:space-between;margin-bottom:32px}
+  .bill-label{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;color:#c94040;font-weight:700;margin-bottom:8px}
+  .bill-name{font-size:16px;font-weight:700;color:#2a1a0a;margin-bottom:4px}
+  .bill-info{font-size:13px;color:#555;line-height:1.8}
+  table{width:100%;border-collapse:collapse;margin-bottom:24px}
+  th{background:#2a1a0a;color:#fff;padding:10px 14px;text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:1px}
+  td{padding:10px 14px;border-bottom:1px solid #f0e0d0;font-size:13px;vertical-align:top}
+  tr:last-child td{border-bottom:none}
+  tr:nth-child(even) td{background:#fdfaf7}
+  .totals{margin-left:auto;width:280px}
+  .total-row{display:flex;justify-content:space-between;padding:6px 0;font-size:14px;color:#555}
+  .total-final{display:flex;justify-content:space-between;padding:12px 0;margin-top:8px;border-top:3px solid #c94040;font-size:20px;font-weight:900;color:#2a1a0a}
+  .footer{margin-top:40px;padding-top:24px;border-top:1px solid #f0e0d0;font-size:12px;color:#888;line-height:1.8}
+  .status-badge{display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;margin-left:10px;background:${invoice.status==="Paid"?"#e8f5e9":invoice.status==="Overdue"?"#fce4ec":"#e3f2fd"};color:${invoice.status==="Paid"?"#2e7d32":invoice.status==="Overdue"?"#c62828":"#1565c0"}}
+  @media print{body{margin:0}.page{padding:24px}}
+</style></head>
+<body><div class="page">
+  <div class="header">
+    <div>
+      <div class="biz-name">${biz.businessName||"Your Business"}</div>
+      <div class="biz-info">
+        ${biz.businessAddress?biz.businessAddress+"<br/>":""}
+        ${biz.businessEmail?biz.businessEmail+"<br/>":""}
+        ${biz.businessPhone?biz.businessPhone+"<br/>":""}
+        ${biz.businessABN?"ABN: "+biz.businessABN:""}
+      </div>
+    </div>
+    <div class="inv-meta">
+      <div class="inv-title">Invoice<span class="status-badge">${invoice.status}</span></div>
+      <div class="inv-num">${invoice.invoiceNum}</div>
+      <div class="inv-date">Date: ${invoice.date}</div>
+      <div class="inv-date">Due: ${invoice.dueDate||"Upon Receipt"}</div>
+    </div>
+  </div>
+  <div class="section">
+    <div>
+      <div class="bill-label">Bill To</div>
+      <div class="bill-name">${invoice.clientName}</div>
+      <div class="bill-info">
+        ${invoice.clientAddress?invoice.clientAddress+"<br/>":""}
+        ${invoice.clientEmail?invoice.clientEmail+"<br/>":""}
+        ${invoice.clientPhone?invoice.clientPhone:""}
+      </div>
+    </div>
+  </div>
+  <table>
+    <thead><tr><th>Description</th><th>Qty</th><th>Unit Price</th><th>Total</th></tr></thead>
+    <tbody>
+      ${invoice.items.map(item=>`
+        <tr>
+          <td>${item.description||""}</td>
+          <td>${item.qty||0}</td>
+          <td>$${parseFloat(item.unitPrice||0).toFixed(2)}</td>
+          <td>$${((parseFloat(item.qty)||0)*(parseFloat(item.unitPrice)||0)).toFixed(2)}</td>
+        </tr>`).join("")}
+    </tbody>
+  </table>
+  <div class="totals">
+    <div class="total-row"><span>Subtotal</span><span>$${sub.toFixed(2)}</span></div>
+    ${parseFloat(invoice.taxRate)>0?`<div class="total-row"><span>Tax (${invoice.taxRate}%)</span><span>$${tax.toFixed(2)}</span></div>`:""}
+    <div class="total-final"><span>Total Due</span><span>$${total.toFixed(2)}</span></div>
+  </div>
+  ${invoice.paymentTerms||biz.paymentDetails?`<div class="footer"><strong>Payment Details:</strong><br/>${invoice.paymentTerms||biz.paymentDetails||""}</div>`:""}
+  ${invoice.notes?`<div class="footer"><strong>Notes:</strong><br/>${invoice.notes}</div>`:""}
+  <div class="footer" style="text-align:center;margin-top:32px">Thank you for your business! 🍽️</div>
+</div>
+<script>window.onload=()=>window.print()<\/script>
+</body></html>`;
+  const w=window.open("","_blank");
+  w.document.write(html);
+  w.document.close();
+}
+
+function InvoiceModal({invoice,onSave,onClose,biz}){
+  const [f,setF]=useState(invoice?{...invoice,items:[...invoice.items.map(i=>({...i}))]}:{...EMPTY_INV,id:Date.now(),invoiceNum:makeInvNum(),date:new Date().toISOString().slice(0,10)});
+  const set=(k,v)=>setF(p=>({...p,[k]:v}));
+  const addItem=()=>setF(p=>({...p,items:[...p.items,{id:Date.now(),description:"",qty:1,unitPrice:""}]}));
+  const removeItem=id=>setF(p=>({...p,items:p.items.filter(i=>i.id!==id)}));
+  const updItem=(id,k,v)=>setF(p=>({...p,items:p.items.map(i=>i.id===id?{...i,[k]:v}:i)}));
+  const {sub,tax,total}=calcInvoice(f.items,f.taxRate);
+  const sx={padding:"7px 8px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",width:"100%"};
+  return (
+    <Overlay onClose={onClose} maxWidth={720}>
+      <ModalHeader title={invoice?"Edit Invoice":"New Invoice"} subtitle={`Invoice # ${f.invoiceNum}`} onClose={onClose}/>
+      <div style={{padding:"0 24px 24px"}}>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"0 16px"}}>
+          <FInput label="INVOICE NUMBER" value={f.invoiceNum} onChange={v=>set("invoiceNum",v)}/>
+          <FSelect label="STATUS" value={f.status} onChange={v=>set("status",v)} options={INV_STATUS}/>
+          <FInput label="INVOICE DATE" value={f.date} onChange={v=>set("date",v)} type="date"/>
+          <FInput label="DUE DATE" value={f.dueDate} onChange={v=>set("dueDate",v)} type="date"/>
+        </div>
+        <SectionBox title="👤 Client Details">
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"0 16px"}}>
+            <FInput label="CLIENT NAME" value={f.clientName} onChange={v=>set("clientName",v)} placeholder="Client / Business Name"/>
+            <FInput label="CLIENT EMAIL" value={f.clientEmail} onChange={v=>set("clientEmail",v)} placeholder="client@email.com" type="email"/>
+            <FInput label="CLIENT PHONE" value={f.clientPhone} onChange={v=>set("clientPhone",v)} placeholder="+1 555 000 0000" type="tel"/>
+            <div style={{gridColumn:"1 / -1"}}><FInput label="CLIENT ADDRESS" value={f.clientAddress} onChange={v=>set("clientAddress",v)} placeholder="Street, City, State, ZIP"/></div>
+          </div>
+        </SectionBox>
+        {/* Line Items */}
+        <div style={{background:"#fdf6ef",border:"1px solid #f0e0d0",borderRadius:10,padding:"14px 16px",marginBottom:16}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <div style={{fontFamily:"'Playfair Display',serif",fontSize:14,color:"#3a2a1a",fontWeight:700}}>📋 Line Items</div>
+            <button onClick={addItem} style={{background:"#c94040",border:"none",borderRadius:6,color:"#fff",padding:"5px 12px",cursor:"pointer",fontSize:12,fontWeight:700}}>+ Add Item</button>
+          </div>
+          {f.items.length===0&&<div style={{textAlign:"center",padding:"12px 0",color:"#bba",fontSize:13,fontStyle:"italic"}}>No items yet</div>}
+          {f.items.length>0&&(
+            <div style={{display:"grid",gridTemplateColumns:"3fr 1fr 1.2fr auto",gap:6,marginBottom:6}}>
+              {["Description","Qty","Unit Price",""].map((h,i)=><div key={i} style={{fontSize:10,color:"#aa8866",letterSpacing:1,textTransform:"uppercase"}}>{h}</div>)}
+            </div>
+          )}
+          {f.items.map(item=>(
+            <div key={item.id} style={{display:"grid",gridTemplateColumns:"3fr 1fr 1.2fr auto",gap:6,marginBottom:8,alignItems:"center"}}>
+              <input value={item.description} onChange={e=>updItem(item.id,"description",e.target.value)} placeholder="e.g. Catering service – 50 guests" style={sx}/>
+              <input value={item.qty} onChange={e=>updItem(item.id,"qty",e.target.value)} type="number" min="0" step="0.5" style={sx}/>
+              <input value={item.unitPrice} onChange={e=>updItem(item.id,"unitPrice",e.target.value)} placeholder="0.00" type="number" min="0" step="0.01" style={sx}/>
+              <button onClick={()=>removeItem(item.id)} style={{background:"none",border:"none",color:"#c94040",cursor:"pointer",fontSize:16,padding:"4px"}}>✕</button>
+            </div>
+          ))}
+          {/* Totals */}
+          {f.items.length>0&&(
+            <div style={{borderTop:"1.5px solid #e8d5c0",marginTop:8,paddingTop:12}}>
+              <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:8,justifyContent:"flex-end"}}>
+                <span style={{fontSize:12,color:"#7a5c3a"}}>Tax %</span>
+                <input value={f.taxRate} onChange={e=>set("taxRate",e.target.value)} type="number" min="0" max="100" step="0.5" style={{width:80,padding:"6px 8px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",outline:"none"}}/>
+              </div>
+              <div style={{display:"flex",flexDirection:"column",gap:4,alignItems:"flex-end"}}>
+                <div style={{fontSize:13,color:"#7a5c3a"}}>Subtotal: <strong>${sub.toFixed(2)}</strong></div>
+                {parseFloat(f.taxRate)>0&&<div style={{fontSize:13,color:"#7a5c3a"}}>Tax ({f.taxRate}%): <strong>${tax.toFixed(2)}</strong></div>}
+                <div style={{fontSize:18,fontWeight:700,color:"#c94040",fontFamily:"'Playfair Display',serif"}}>Total: ${total.toFixed(2)}</div>
+              </div>
+            </div>
+          )}
+        </div>
+        <div style={{marginBottom:14}}>
+          <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>PAYMENT TERMS / BANK DETAILS</div>
+          <textarea value={f.paymentTerms} onChange={e=>set("paymentTerms",e.target.value)} placeholder={biz.paymentDetails||"Bank transfer to BSB xxx-xxx, Acct 00000000..."} rows={2}
+            style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",resize:"vertical"}}/>
+        </div>
+        <div style={{marginBottom:20}}>
+          <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>NOTES</div>
+          <textarea value={f.notes} onChange={e=>set("notes",e.target.value)} placeholder="Additional notes or terms..." rows={2}
+            style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",resize:"vertical"}}/>
+        </div>
+        <div style={{display:"flex",gap:10,justifyContent:"flex-end",flexWrap:"wrap"}}>
+          <button onClick={()=>printInvoice(f,biz)} style={{padding:"10px 18px",border:"1.5px solid #c94040",borderRadius:8,background:"#fff",color:"#c94040",cursor:"pointer",fontSize:13,fontWeight:700}}>🖨️ Print / PDF</button>
+          <BtnSecondary onClick={onClose}>Cancel</BtnSecondary>
+          <BtnPrimary onClick={()=>f.clientName.trim()&&onSave(f)} disabled={!f.clientName.trim()}>{invoice?"Save Changes":"Create Invoice"}</BtnPrimary>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+function InvoiceCard({invoice,onEdit,onDelete,biz}){
+  const {total}=calcInvoice(invoice.items,invoice.taxRate);
+  const overdue=invoice.status==="Sent"&&invoice.dueDate&&new Date(invoice.dueDate)<new Date();
+  const status=overdue?"Overdue":invoice.status;
+  return (
+    <div style={{background:"#fff",borderRadius:14,border:"1.5px solid #f0e0d0",boxShadow:"0 4px 20px rgba(100,40,0,.07)",overflow:"hidden"}}>
+      <div style={{height:5,background:INV_STATUS_COLOR[status]||"#ccc"}}/>
+      <div style={{padding:"16px 18px"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
+          <div>
+            <div style={{fontFamily:"'Playfair Display',serif",fontSize:16,fontWeight:700,color:"#2a1a0a"}}>{invoice.clientName||"Unnamed Client"}</div>
+            <div style={{fontSize:12,color:"#888"}}>{invoice.invoiceNum}</div>
+          </div>
+          <Badge color={INV_STATUS_COLOR[status]||"#ccc"}>{status}</Badge>
+        </div>
+        <div style={{fontFamily:"'Playfair Display',serif",fontSize:24,fontWeight:700,color:"#c94040",marginBottom:8}}>${total.toFixed(2)}</div>
+        {invoice.date&&<div style={{fontSize:12,color:"#888"}}>Issued: {invoice.date}</div>}
+        {invoice.dueDate&&<div style={{fontSize:12,color:overdue?"#c62828":"#888"}}>Due: {invoice.dueDate}{overdue?" ⚠️ OVERDUE":""}</div>}
+        {invoice.items.length>0&&<div style={{fontSize:12,color:"#aaa",marginTop:4}}>{invoice.items.length} item{invoice.items.length!==1?"s":""}</div>}
+      </div>
+      <div style={{padding:"10px 16px",borderTop:"1px solid #f5ebe0",display:"flex",gap:8,background:"#fffdf9"}}>
+        <button onClick={()=>printInvoice(invoice,biz)} style={{flex:1,padding:"6px 0",background:"#c94040",border:"none",borderRadius:6,color:"#fff",cursor:"pointer",fontSize:12,fontWeight:700}}>🖨️ Print</button>
+        <button onClick={onEdit} style={{padding:"6px 12px",background:"#fff",border:"1.5px solid #e0d0c0",borderRadius:6,color:"#7a5c3a",cursor:"pointer",fontSize:12}}>Edit</button>
+        <button onClick={onDelete} style={{padding:"6px 12px",background:"#fff5f5",border:"1.5px solid #ffd5d5",borderRadius:6,color:"#c94040",cursor:"pointer",fontSize:12}}>✕</button>
+      </div>
+    </div>
+  );
+}
+
+function InvoicesPage({invoices,onSave,onDelete,biz}){
+  const [showForm,setShowForm]=useState(false);
+  const [editI,setEditI]=useState(null);
+  const [fStatus,setFStatus]=useState("All");
+  const filtered=fStatus==="All"?invoices:invoices.filter(i=>{
+    const overdue=i.status==="Sent"&&i.dueDate&&new Date(i.dueDate)<new Date();
+    const st=overdue?"Overdue":i.status;
+    return st===fStatus;
+  });
+  const totalOutstanding=invoices.filter(i=>i.status!=="Paid").reduce((s,i)=>s+calcInvoice(i.items,i.taxRate).total,0);
+  const totalPaid=invoices.filter(i=>i.status==="Paid").reduce((s,i)=>s+calcInvoice(i.items,i.taxRate).total,0);
+  return (
+    <div>
+      <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"12px 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <select value={fStatus} onChange={e=>setFStatus(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{[...INV_STATUS,"Overdue"].map(s=><option key={s}>{s}</option>)}
+          </select>
+          {invoices.length>0&&<div style={{marginLeft:"auto",display:"flex",gap:16}}>
+            <span style={{fontSize:13,color:"#888"}}>Outstanding: <strong style={{color:"#c94040"}}>${totalOutstanding.toFixed(2)}</strong></span>
+            <span style={{fontSize:13,color:"#888"}}>Paid: <strong style={{color:"#4CAF50"}}>${totalPaid.toFixed(2)}</strong></span>
+          </div>}
+        </div>
+      </div>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"24px"}}>
+        {filtered.length===0?(
+          <EmptyState icon="🧾" title={invoices.length===0?"No invoices yet":"No matches"} sub={invoices.length===0?"Create your first client invoice.":"Try different filters."} action={invoices.length===0?"Create Invoice":null} onAction={()=>setShowForm(true)}/>
+        ):(
+          <>
+            <div style={{fontSize:13,color:"#888",marginBottom:16}}>{filtered.length} invoice{filtered.length!==1?"s":""}</div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(270px,1fr))",gap:20}}>
+              {filtered.map(i=><InvoiceCard key={i.id} invoice={i} biz={biz} onEdit={()=>{setEditI(i);setShowForm(true);}} onDelete={()=>{if(window.confirm("Delete this invoice?"))onDelete(i.id);}}/>)}
+            </div>
+          </>
+        )}
+      </div>
+      {showForm&&<InvoiceModal invoice={editI} biz={biz} onSave={f=>{onSave(f);setShowForm(false);setEditI(null);}} onClose={()=>{setShowForm(false);setEditI(null);}}/>}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// SETTINGS (Export / Import + Business Info)
+// ═══════════════════════════════════════════════════════════════════════════════
+function SettingsPage({biz,onBizSave,allData,onImport}){
+  const [b,setB]=useState({...biz});
+  const [saved,setSaved]=useState(false);
+  const importRef=useRef();
+
+  const handleExport=()=>{
+    const blob=new Blob([JSON.stringify(allData,null,2)],{type:"application/json"});
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);
+    a.download=`catering-manager-backup-${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+  };
+
+  const handleImport=e=>{
+    const file=e.target.files[0];
+    if(!file)return;
+    const reader=new FileReader();
+    reader.onload=ev=>{
+      try{
+        const data=JSON.parse(ev.target.result);
+        if(window.confirm(`Import data? This will REPLACE all current data.\n\nFound: ${data.recipes?.length||0} recipes, ${data.vendors?.length||0} vendors, ${data.gigs?.length||0} gigs, ${data.invoices?.length||0} invoices.`)){
+          onImport(data);
+          alert("Import successful!");
+        }
+      }catch{alert("Invalid file. Please select a valid backup JSON.");}
+    };
+    reader.readAsText(file);
+    e.target.value="";
+  };
+
+  const setBiz=(k,v)=>setB(p=>({...p,[k]:v}));
+  const handleSaveBiz=()=>{onBizSave(b);setSaved(true);setTimeout(()=>setSaved(false),2000);};
+
+  const cardStyle={background:"#fff",border:"1.5px solid #f0e0d0",borderRadius:14,padding:"24px",marginBottom:20,boxShadow:"0 4px 20px rgba(100,40,0,.06)"};
+  const h3Style={fontFamily:"'Playfair Display',serif",fontSize:17,fontWeight:700,color:"#2a1a0a",marginBottom:16};
+
+  return (
+    <div style={{maxWidth:700,margin:"0 auto",padding:"24px"}}>
+      {/* Business Info */}
+      <div style={cardStyle}>
+        <div style={h3Style}>🏢 Your Business Info</div>
+        <p style={{fontSize:13,color:"#888",marginBottom:16}}>This info appears on your printed invoices.</p>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"0 16px"}}>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="BUSINESS NAME" value={b.businessName||""} onChange={v=>setBiz("businessName",v)} placeholder="Your Catering Co."/></div>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="ADDRESS" value={b.businessAddress||""} onChange={v=>setBiz("businessAddress",v)} placeholder="123 Main St, City, State"/></div>
+          <FInput label="EMAIL" value={b.businessEmail||""} onChange={v=>setBiz("businessEmail",v)} placeholder="hello@yourbusiness.com" type="email"/>
+          <FInput label="PHONE" value={b.businessPhone||""} onChange={v=>setBiz("businessPhone",v)} placeholder="+1 555 000 0000" type="tel"/>
+          <div style={{gridColumn:"1 / -1"}}><FInput label="ABN / TAX ID (optional)" value={b.businessABN||""} onChange={v=>setBiz("businessABN",v)} placeholder="xx xxx xxx xxx"/></div>
+        </div>
+        <div style={{marginBottom:16}}>
+          <div style={{fontSize:11,color:"#7a5c3a",letterSpacing:1,textTransform:"uppercase",marginBottom:4}}>DEFAULT PAYMENT DETAILS</div>
+          <textarea value={b.paymentDetails||""} onChange={e=>setBiz("paymentDetails",e.target.value)} placeholder="Bank: XYZ Bank&#10;BSB: 000-000&#10;Account: 00000000" rows={3}
+            style={{width:"100%",padding:"8px 10px",border:"1.5px solid #e0d0c0",borderRadius:6,fontSize:13,background:"#fffdf9",color:"#3a2a1a",outline:"none",resize:"vertical"}}/>
+        </div>
+        <BtnPrimary onClick={handleSaveBiz}>{saved?"✅ Saved!":"Save Business Info"}</BtnPrimary>
+      </div>
+
+      {/* Export */}
+      <div style={cardStyle}>
+        <div style={h3Style}>📤 Export Data</div>
+        <p style={{fontSize:13,color:"#555",marginBottom:16,lineHeight:1.7}}>Download a complete backup of all your recipes, vendors, gig checklists, invoices, and business info as a JSON file.</p>
+        <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"center"}}>
+          <button onClick={handleExport} style={{padding:"12px 24px",background:"#2a1a0a",border:"none",borderRadius:8,color:"#fff",cursor:"pointer",fontFamily:"'Playfair Display',serif",fontSize:14,fontWeight:700}}>⬇️ Download Backup</button>
+          <div style={{fontSize:12,color:"#888"}}>
+            {allData.recipes?.length||0} recipes · {allData.vendors?.length||0} vendors · {allData.gigs?.length||0} gigs · {allData.invoices?.length||0} invoices
+          </div>
+        </div>
+      </div>
+
+      {/* Import */}
+      <div style={cardStyle}>
+        <div style={h3Style}>📥 Import Data</div>
+        <p style={{fontSize:13,color:"#555",marginBottom:8,lineHeight:1.7}}>Restore from a previously exported backup file.</p>
+        <div style={{background:"#fff5f5",border:"1px solid #ffd5d5",borderRadius:8,padding:"10px 14px",marginBottom:16}}>
+          <p style={{fontSize:12,color:"#c94040",fontWeight:700,margin:0}}>⚠️ Warning: Importing will replace ALL current data. Make sure to export first!</p>
+        </div>
+        <button onClick={()=>importRef.current.click()} style={{padding:"12px 24px",background:"#fff",border:"1.5px solid #c94040",borderRadius:8,color:"#c94040",cursor:"pointer",fontFamily:"'Playfair Display',serif",fontSize:14,fontWeight:700}}>📂 Choose Backup File</button>
+        <input ref={importRef} type="file" accept=".json" style={{display:"none"}} onChange={handleImport}/>
+      </div>
+
+      {/* Danger zone */}
+      <div style={{...cardStyle,border:"1.5px solid #ffd5d5"}}>
+        <div style={{...h3Style,color:"#c94040"}}>⚠️ Danger Zone</div>
+        <p style={{fontSize:13,color:"#555",marginBottom:16}}>Permanently delete all data. This cannot be undone.</p>
+        <button onClick={()=>{if(window.confirm("DELETE ALL DATA? This is permanent and cannot be undone.")){["recipes","vendors","gigs","invoices","businessInfo","invCounter"].forEach(k=>ls.remove(k));window.location.reload();}}} style={{padding:"10px 20px",background:"#fff5f5",border:"1.5px solid #ffd5d5",borderRadius:8,color:"#c94040",cursor:"pointer",fontSize:13,fontWeight:700}}>🗑️ Delete All Data</button>
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// APP
+// ═══════════════════════════════════════════════════════════════════════════════
+function App(){
+  const [tab,setTab]=useState("recipes");
+  const [recipes,setRecipes]=useState([]);
+  const [vendors,setVendors]=useState([]);
+  const [gigs,setGigs]=useState([]);
+  const [invoices,setInvoices]=useState([]);
+  const [biz,setBiz]=useState({});
+
+  useEffect(()=>{
+    setRecipes(ls.get("recipes")||[]);
+    setVendors(ls.get("vendors")||[]);
+    setGigs(ls.get("gigs")||[]);
+    setInvoices(ls.get("invoices")||[]);
+    setBiz(ls.get("businessInfo")||{});
+  },[]);
+
+  const saveRecipes=useCallback(u=>{setRecipes(u);ls.set("recipes",u);},[]);
+  const saveVendors=useCallback(u=>{setVendors(u);ls.set("vendors",u);},[]);
+  const saveGigs=useCallback(u=>{setGigs(u);ls.set("gigs",u);},[]);
+  const saveInvoices=useCallback(u=>{setInvoices(u);ls.set("invoices",u);},[]);
+  const saveBiz=useCallback(u=>{setBiz(u);ls.set("businessInfo",u);},[]);
+
+  const upsert=(list,item)=>{const i=list.findIndex(x=>x.id===item.id);return i>=0?list.map(x=>x.id===item.id?item:x):[item,...list];};
+
+  const handleImport=useCallback(data=>{
+    const r=data.recipes||[];const v=data.vendors||[];const g=data.gigs||[];const inv=data.invoices||[];const b=data.businessInfo||{};
+    setRecipes(r);setVendors(v);setGigs(g);setInvoices(inv);setBiz(b);
+    ls.set("recipes",r);ls.set("vendors",v);ls.set("gigs",g);ls.set("invoices",inv);ls.set("businessInfo",b);
+  },[]);
+
+  // Stats
+  const recipeStats={total:recipes.length,made:recipes.filter(r=>r.status==="Made").length,onMenu:recipes.filter(r=>r.onMenu).length,avgFlavor:(()=>{const rated=recipes.filter(r=>r.flavorRating>0);if(!rated.length)return null;return(rated.reduce((a,b)=>a+b.flavorRating,0)/rated.length).toFixed(1);})()};
+
+  const TABS=[
+    {id:"recipes",label:"📖 Recipes",count:recipes.length,action:"+ New Recipe"},
+    {id:"vendors",label:"🤝 Vendors",count:vendors.length,action:"+ New Vendor"},
+    {id:"equipment",label:"🧳 Equipment",count:gigs.length,action:"+ New Gig"},
+    {id:"invoices",label:"🧾 Invoices",count:invoices.length,action:"+ New Invoice"},
+    {id:"settings",label:"⚙️ Settings",count:null,action:null},
+  ];
+  const curTab=TABS.find(t=>t.id===tab);
+
+  // Action button per tab
+  const [triggerNew,setTriggerNew]=useState(false);
+
+  return (
+    <div style={{minHeight:"100vh",background:"#faf5ef"}}>
+      {/* Header */}
+      <div style={{background:"#2a1a0a",padding:"0 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",padding:"20px 0 0"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+            <div>
+              <div style={{fontFamily:"'Playfair Display',serif",fontSize:26,fontWeight:900,color:"#fff",letterSpacing:-0.5}}>🍳 Catering Manager</div>
+              <div style={{fontSize:11,color:"#c9a87a",letterSpacing:2,textTransform:"uppercase",marginTop:2}}>Recipes · Vendors · Equipment · Invoices</div>
+            </div>
+            {/* Stats pills */}
+            <div style={{display:"flex",gap:14,flexWrap:"wrap"}}>
+              {[{l:"Recipes",v:recipeStats.total},{l:"On Menu",v:recipeStats.onMenu},{l:"Vendors",v:vendors.length},{l:"Gigs",v:gigs.length}].map(s=>(
+                <div key={s.l} style={{background:"rgba(255,255,255,.08)",borderRadius:8,padding:"8px 14px",textAlign:"center"}}>
+                  <div style={{fontSize:18,fontWeight:700,color:"#fff",fontFamily:"'Playfair Display',serif"}}>{s.v}</div>
+                  <div style={{fontSize:10,color:"#c9a87a",letterSpacing:1,textTransform:"uppercase"}}>{s.l}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          {/* Tabs */}
+          <div style={{display:"flex",gap:0}}>
+            {TABS.map(t=>(
+              <button key={t.id} onClick={()=>setTab(t.id)}
+                style={{padding:"10px 20px",background:tab===t.id?"#faf5ef":"transparent",border:"none",borderRadius:"8px 8px 0 0",cursor:"pointer",fontFamily:"'Libre Baskerville',serif",fontSize:13,fontWeight:tab===t.id?700:400,color:tab===t.id?"#c94040":"#c9a87a",transition:"all .15s",whiteSpace:"nowrap"}}>
+                {t.label}{t.count!==null?<span style={{marginLeft:6,background:tab===t.id?"#c94040":"rgba(255,255,255,.15)",color:tab===t.id?"#fff":"#c9a87a",borderRadius:10,padding:"1px 6px",fontSize:10}}>{t.count}</span>:null}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Action bar for current tab */}
+      {curTab?.action&&(
+        <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"10px 24px"}}>
+          <div style={{maxWidth:1100,margin:"0 auto",display:"flex",justifyContent:"flex-end"}}>
+            <button onClick={()=>setTriggerNew(n=>n+1)} style={{background:"#c94040",border:"none",borderRadius:8,padding:"9px 20px",color:"#fff",cursor:"pointer",fontFamily:"'Playfair Display',serif",fontSize:14,fontWeight:700}}>{curTab.action}</button>
+          </div>
+        </div>
+      )}
+
+      {/* Page Content */}
+      {tab==="recipes"&&<RecipesPageWrapper recipes={recipes} onSave={f=>{saveRecipes(upsert(recipes,f));}} onDelete={id=>saveRecipes(recipes.filter(r=>r.id!==id))} trigger={triggerNew}/>}
+      {tab==="vendors"&&<VendorsPageWrapper vendors={vendors} onSave={f=>{saveVendors(upsert(vendors,f));}} onDelete={id=>saveVendors(vendors.filter(v=>v.id!==id))} trigger={triggerNew}/>}
+      {tab==="equipment"&&<EquipmentPageWrapper gigs={gigs} onSave={f=>{saveGigs(upsert(gigs,f));}} onDelete={id=>saveGigs(gigs.filter(g=>g.id!==id))} onUpdateChecklist={(id,items)=>saveGigs(gigs.map(g=>g.id===id?{...g,equipment:items}:g))} trigger={triggerNew}/>}
+      {tab==="invoices"&&<InvoicesPageWrapper invoices={invoices} onSave={f=>{saveInvoices(upsert(invoices,f));}} onDelete={id=>saveInvoices(invoices.filter(i=>i.id!==id))} biz={biz} trigger={triggerNew}/>}
+      {tab==="settings"&&<SettingsPage biz={biz} onBizSave={saveBiz} allData={{recipes,vendors,gigs,invoices,businessInfo:biz}} onImport={handleImport}/>}
+    </div>
+  );
+}
+
+// Wrapper components that respond to the global "New" button trigger
+function RecipesPageWrapper({recipes,onSave,onDelete,trigger}){
+  const [showForm,setShowForm]=useState(false);
+  const [editR,setEditR]=useState(null);
+  const prev=useRef(trigger);
+  useEffect(()=>{if(trigger!==prev.current){prev.current=trigger;setEditR(null);setShowForm(true);}},[trigger]);
+  const [search,setSearch]=useState("");
+  const [fStatus,setFStatus]=useState("All");
+  const [fCat,setFCat]=useState("All");
+  const [fMenu,setFMenu]=useState(false);
+  const [fFreeze,setFFreeze]=useState(false);
+  const filtered=recipes.filter(r=>{
+    if(search&&!r.name.toLowerCase().includes(search.toLowerCase())&&!r.description?.toLowerCase().includes(search.toLowerCase()))return false;
+    if(fStatus!=="All"&&r.status!==fStatus)return false;
+    if(fCat!=="All"&&r.category!==fCat)return false;
+    if(fMenu&&!r.onMenu)return false;
+    if(fFreeze&&!r.freezerFriendly)return false;
+    return true;
+  });
+  return (
+    <div>
+      <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"12px 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="🔍 Search recipes..." style={{padding:"7px 14px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,outline:"none",minWidth:180,background:"#fffdf9"}}/>
+          <select value={fStatus} onChange={e=>setFStatus(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{STATUS_OPTS.map(s=><option key={s}>{s}</option>)}
+          </select>
+          <select value={fCat} onChange={e=>setFCat(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{RECIPE_CATS.map(c=><option key={c}>{c}</option>)}
+          </select>
+          <Chip active={fMenu} onClick={()=>setFMenu(f=>!f)}>🍽️ On Menu</Chip>
+          <Chip active={fFreeze} onClick={()=>setFFreeze(f=>!f)}>❄️ Freezer</Chip>
+          {(search||fStatus!=="All"||fCat!=="All"||fMenu||fFreeze)&&<button onClick={()=>{setSearch("");setFStatus("All");setFCat("All");setFMenu(false);setFFreeze(false);}} style={{background:"none",border:"none",color:"#c94040",cursor:"pointer",fontSize:12,textDecoration:"underline"}}>Clear</button>}
+        </div>
+      </div>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"24px"}}>
+        {filtered.length===0?<EmptyState icon="📖" title={recipes.length===0?"Your recipe book is empty":"No matches"} sub={recipes.length===0?"Add your first recipe!":"Try different filters."} action={recipes.length===0?"Add First Recipe":null} onAction={()=>setShowForm(true)}/>:(
+          <><div style={{fontSize:13,color:"#888",marginBottom:16}}>{filtered.length} recipe{filtered.length!==1?"s":""}</div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(270px,1fr))",gap:20}}>
+            {filtered.map(r=><RecipeCard key={r.id} recipe={r} onView={()=>{setEditR(r);setShowForm(true);}} onEdit={()=>{setEditR(r);setShowForm(true);}} onDelete={()=>{if(window.confirm("Delete this recipe?"))onDelete(r.id);}}/>)}
+          </div></>
+        )}
+      </div>
+      {showForm&&<RecipeModal recipe={editR} onSave={f=>{onSave(f);setShowForm(false);setEditR(null);}} onClose={()=>{setShowForm(false);setEditR(null);}}/>}
+    </div>
+  );
+}
+
+function VendorsPageWrapper({vendors,onSave,onDelete,trigger}){
+  const [showForm,setShowForm]=useState(false);
+  const [editV,setEditV]=useState(null);
+  const prev=useRef(trigger);
+  useEffect(()=>{if(trigger!==prev.current){prev.current=trigger;setEditV(null);setShowForm(true);}},[trigger]);
+  const [search,setSearch]=useState("");
+  const [fCat,setFCat]=useState("All");
+  const [fFav,setFFav]=useState(false);
+  const filtered=vendors.filter(v=>{
+    if(search&&!v.name.toLowerCase().includes(search.toLowerCase())&&!v.contactName?.toLowerCase().includes(search.toLowerCase()))return false;
+    if(fCat!=="All"&&v.category!==fCat)return false;
+    if(fFav&&!v.favorite)return false;
+    return true;
+  });
+  return (
+    <div>
+      <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"12px 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="🔍 Search vendors..." style={{padding:"7px 14px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,outline:"none",minWidth:180,background:"#fffdf9"}}/>
+          <select value={fCat} onChange={e=>setFCat(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{VENDOR_CATS.map(c=><option key={c}>{c}</option>)}
+          </select>
+          <Chip active={fFav} onClick={()=>setFFav(f=>!f)}>⭐ Favourites</Chip>
+          {(search||fCat!=="All"||fFav)&&<button onClick={()=>{setSearch("");setFCat("All");setFFav(false);}} style={{background:"none",border:"none",color:"#c94040",cursor:"pointer",fontSize:12,textDecoration:"underline"}}>Clear</button>}
+        </div>
+      </div>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"24px"}}>
+        {filtered.length===0?<EmptyState icon="🤝" title={vendors.length===0?"No vendors yet":"No matches"} sub={vendors.length===0?"Add your supplier contacts.":"Try different filters."} action={vendors.length===0?"Add Vendor":null} onAction={()=>setShowForm(true)}/>:(
+          <><div style={{fontSize:13,color:"#888",marginBottom:16}}>{filtered.length} vendor{filtered.length!==1?"s":""}</div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(270px,1fr))",gap:20}}>
+            {filtered.map(v=><VendorCard key={v.id} vendor={v} onEdit={()=>{setEditV(v);setShowForm(true);}} onDelete={()=>{if(window.confirm("Delete this vendor?"))onDelete(v.id);}}/>)}
+          </div></>
+        )}
+      </div>
+      {showForm&&<VendorModal vendor={editV} onSave={f=>{onSave(f);setShowForm(false);setEditV(null);}} onClose={()=>{setShowForm(false);setEditV(null);}}/>}
+    </div>
+  );
+}
+
+function EquipmentPageWrapper({gigs,onSave,onDelete,onUpdateChecklist,trigger}){
+  const [showForm,setShowForm]=useState(false);
+  const [editG,setEditG]=useState(null);
+  const [viewG,setViewG]=useState(null);
+  const prev=useRef(trigger);
+  useEffect(()=>{if(trigger!==prev.current){prev.current=trigger;setEditG(null);setShowForm(true);}},[trigger]);
+  const [fStatus,setFStatus]=useState("All");
+  const filtered=fStatus==="All"?gigs:gigs.filter(g=>g.status===fStatus);
+  return (
+    <div>
+      <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"12px 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <select value={fStatus} onChange={e=>setFStatus(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{["Upcoming","In Progress","Complete","Cancelled"].map(s=><option key={s}>{s}</option>)}
+          </select>
+        </div>
+      </div>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"24px"}}>
+        {filtered.length===0?<EmptyState icon="🧳" title={gigs.length===0?"No gigs yet":"No matches"} sub={gigs.length===0?"Create a catering gig with an equipment checklist.":"Try different filters."} action={gigs.length===0?"Create Gig":null} onAction={()=>setShowForm(true)}/>:(
+          <><div style={{fontSize:13,color:"#888",marginBottom:16}}>{filtered.length} gig{filtered.length!==1?"s":""}</div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(300px,1fr))",gap:20}}>
+            {filtered.map(g=><GigCard key={g.id} gig={g} onView={()=>setViewG(g)} onEdit={()=>{setEditG(g);setShowForm(true);}} onDelete={()=>{if(window.confirm("Delete this gig?"))onDelete(g.id);}}/>)}
+          </div></>
+        )}
+      </div>
+      {showForm&&<GigModal gig={editG} onSave={f=>{onSave(f);setShowForm(false);setEditG(null);}} onClose={()=>{setShowForm(false);setEditG(null);}}/>}
+      {viewG&&!showForm&&<GigChecklistModal gig={gigs.find(g=>g.id===viewG.id)||viewG} onUpdate={items=>{onUpdateChecklist(viewG.id,items);setViewG(null);}} onClose={()=>setViewG(null)}/>}
+    </div>
+  );
+}
+
+function InvoicesPageWrapper({invoices,onSave,onDelete,biz,trigger}){
+  const [showForm,setShowForm]=useState(false);
+  const [editI,setEditI]=useState(null);
+  const prev=useRef(trigger);
+  useEffect(()=>{if(trigger!==prev.current){prev.current=trigger;setEditI(null);setShowForm(true);}},[trigger]);
+  const [fStatus,setFStatus]=useState("All");
+  const filtered=fStatus==="All"?invoices:invoices.filter(i=>{
+    const overdue=i.status==="Sent"&&i.dueDate&&new Date(i.dueDate)<new Date();
+    return (overdue?"Overdue":i.status)===fStatus;
+  });
+  const totalOut=invoices.filter(i=>i.status!=="Paid").reduce((s,i)=>s+calcInvoice(i.items,i.taxRate).total,0);
+  const totalPaid=invoices.filter(i=>i.status==="Paid").reduce((s,i)=>s+calcInvoice(i.items,i.taxRate).total,0);
+  return (
+    <div>
+      <div style={{background:"#fff",borderBottom:"1.5px solid #f0e0d0",padding:"12px 24px"}}>
+        <div style={{maxWidth:1100,margin:"0 auto",display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+          <select value={fStatus} onChange={e=>setFStatus(e.target.value)} style={{padding:"7px 12px",border:"1.5px solid #e0d0c0",borderRadius:20,fontSize:13,background:"#fffdf9",color:"#3a2a1a",cursor:"pointer"}}>
+            <option>All</option>{[...INV_STATUS,"Overdue"].map(s=><option key={s}>{s}</option>)}
+          </select>
+          {invoices.length>0&&<div style={{marginLeft:"auto",display:"flex",gap:16,flexWrap:"wrap"}}>
+            <span style={{fontSize:13,color:"#888"}}>Outstanding: <strong style={{color:"#c94040"}}>${totalOut.toFixed(2)}</strong></span>
+            <span style={{fontSize:13,color:"#888"}}>Paid: <strong style={{color:"#4CAF50"}}>${totalPaid.toFixed(2)}</strong></span>
+          </div>}
+        </div>
+      </div>
+      <div style={{maxWidth:1100,margin:"0 auto",padding:"24px"}}>
+        {filtered.length===0?<EmptyState icon="🧾" title={invoices.length===0?"No invoices yet":"No matches"} sub={invoices.length===0?"Create your first client invoice.":"Try different filters."} action={invoices.length===0?"Create Invoice":null} onAction={()=>setShowForm(true)}/>:(
+          <><div style={{fontSize:13,color:"#888",marginBottom:16}}>{filtered.length} invoice{filtered.length!==1?"s":""}</div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(270px,1fr))",gap:20}}>
+            {filtered.map(i=><InvoiceCard key={i.id} invoice={i} biz={biz} onEdit={()=>{setEditI(i);setShowForm(true);}} onDelete={()=>{if(window.confirm("Delete this invoice?"))onDelete(i.id);}}/>)}
+          </div></>
+        )}
+      </div>
+      {showForm&&<InvoiceModal invoice={editI} biz={biz} onSave={f=>{onSave(f);setShowForm(false);setEditI(null);}} onClose={()=>{setShowForm(false);setEditI(null);}}/>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
